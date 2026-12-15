@@ -151,7 +151,7 @@
   <footer class="noprint hint" style="text-align:center;margin-bottom:24px">
     <p>Auf einem anderen Gerät oder Browser weiterarbeiten: <button id="transfer">Übertragungslink kopieren</button> <span id="transferMsg"></span><br>Der Link enthält den Schlüssel zur Tabelle. Nur selbst öffnen, nicht weitergeben.</p>
     <button id="resetAll" class="danger">Alles zurücksetzen</button>
-    <div style="margin-top:8px">Version 1.7</div>
+    <div style="margin-top:8px">Version 1.8</div>
   </footer>
 </main>
 
@@ -240,11 +240,16 @@ function submit(form) {
     if (p.getProperty('open') === 'no' || p.getProperty('released') === 'yes') return { ok: false, msg: 'Die Anmeldung ist geschlossen.' };
     var byKey = {};
     slots_().forEach(function (s) { byKey[s.key] = s; });
-    var keys = (form.slots || []).map(String).filter(function (k, i, a) { return byKey[k] && a.indexOf(k) === i; });
-    if (!keys.length) return { ok: false, msg: 'Bitte mindestens einen möglichen Termin ankreuzen.' };
-    var fav = byKey[String(form.fav)] && keys.indexOf(String(form.fav)) >= 0 ? String(form.fav) : '';
+    var none = form.none === true;
+    var keys = none ? [] : (form.slots || []).map(String).filter(function (k, i, a) { return byKey[k] && a.indexOf(k) === i; });
+    if (!none && !keys.length) return { ok: false, msg: 'Bitte mindestens einen möglichen Termin ankreuzen.' };
+    var fav = !none && byKey[String(form.fav)] && keys.indexOf(String(form.fav)) >= 0 ? String(form.fav) : '';
     var k = norm_(kind);
     if (wishes_().some(function (r) { return norm_(r[1]) === k; })) return { ok: false, msg: 'Für ' + kind + ' gibt es schon eine Anmeldung. Für Änderungen bitte direkt bei der Lehrperson melden.' };
+    if (none) {
+      sheet_('Anmeldungen', WISH_HEAD).appendRow([new Date(), kind, '', 'Kein Gespräch gewünscht', '', bem, 'NONE', '']);
+      return { ok: true, none: true, kind: kind };
+    }
     sheet_('Anmeldungen', WISH_HEAD).appendRow([new Date(), kind, '',
       keys.map(function (x) { return byKey[x].label; }).join('\n'), fav ? byKey[fav].label : '', bem, keys.join(','), fav]);
     return { ok: true, count: keys.length, fav: fav ? byKey[fav].label : '', kind: kind };
@@ -266,6 +271,10 @@ function lookup(kind) {
 function doPost(e) {
   var d;
   try { d = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, msg: 'Ungültige Anfrage.' }); }
+  // Öffentliche Aufrufe der Elternseite auf GitHub (ohne Schlüssel)
+  if (d && d.action === 'pub_info') return json_(getPublic());
+  if (d && d.action === 'pub_submit') return json_(submit(d.form));
+  if (d && d.action === 'pub_lookup') return json_(lookup(d.kind));
   if (!d || d.key !== KEY) return json_({ ok: false, msg: 'Falscher Schlüssel. Bitte den Code aus dem Tool neu einfügen.' });
   var p = props_();
   if (d.action === 'ping') return json_({ ok: true });
@@ -390,6 +399,7 @@ var PAGE = [
 (function () {
   'use strict';
   var KEY = 'elterngespraeche-v1';
+  var ELTERN_DEFAULT_ID = 'AKfycbwx9Um_hHftYQ72sYQnZ5tw28ZxVyiDNdXUruWD-uqtx2CG7prI-SB23cwZMVMXLZ0k'; // wie in eltern.html
   var WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
   var WDLONG = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 
@@ -503,10 +513,11 @@ var PAGE = [
   function compute() {
     var slots = genSlots(), keys = {}, byLabel = {}, res = { slots: slots, assign: {}, conflicts: [], unmatched: [], skipped: 0, names: {}, total: 0 };
     slots.forEach(function (s) { if (!s.blocked) { keys[s.key] = s; byLabel[s.label] = s.key; } });
-    res.missing = [];
+    res.missing = []; res.optout = [];
     if (!S.table) return res;
     var m = S.map, resp = [];
     S.table.rows.forEach(function (r, i) {
+      if (r[7] === 'NONE') { var om = S.roster && S.roster.length ? rosterMatch(r[1]) : null; res.optout.push({ name: om || r[1], inRoster: !!om, rawName: r[1] }); return; }
       var name = m.name >= 0 ? r[m.name] : '', extra = m.extra >= 0 ? r[m.extra] : '', st = m.slot >= 0 ? r[m.slot] : '';
       if (!name && !extra && !st) return;
       var rm = S.roster && S.roster.length ? rosterMatch(name) : null;
@@ -515,6 +526,7 @@ var PAGE = [
     res.total = resp.length;
     if (S.roster && S.roster.length) {
       var seen = {}; resp.forEach(function (r) { if (r.inRoster) seen[r.name] = 1; });
+      res.optout.forEach(function (r) { if (r.inRoster) seen[r.name] = 1; });
       res.missing = S.roster.filter(function (n) { return !seen[n]; });
       res.unknown = resp.filter(function (r) { return !r.inRoster; });
     }
@@ -578,6 +590,7 @@ var PAGE = [
       (c.conflicts.length ? ', ' + c.conflicts.length + ' Konflikt(e)' : '') + (c.unmatched.length ? ', ' + c.unmatched.length + ' nicht zuordenbar' : '') +
       (c.skipped ? ', ' + c.skipped + ' verworfen' : '') + '.</div>';
     var free = c.slots.filter(function (s) { return !c.assign[s.key] && !s.blocked; });
+    if (c.optout && c.optout.length) p += '<div class="msg ok">Kein Gespräch gewünscht (' + c.optout.length + '): ' + esc(c.optout.map(function (r) { return r.name; }).join(', ')) + '</div>';
     if (c.missing && c.missing.length) p += '<div class="msg warn">Noch keine Antwort (' + c.missing.length + '): ' + esc(c.missing.join(', ')) + '</div>';
     if (c.unknown && c.unknown.length) p += '<div class="msg warn">Nicht in der Klassenliste gefunden, bitte Schreibweise prüfen: ' + esc(c.unknown.map(function (r) { return r.rawName; }).join(', ')) + '</div>';
     function opts() {
@@ -785,9 +798,10 @@ var PAGE = [
   $('copyGas').addEventListener('click', function () { copyText($('gasText').value, $('gasCopyMsg'), $('gasText')); });
   $('gasLink').addEventListener('click', function () {
     if (!S.gasUrl) { gasMsg('warn', 'Bitte zuerst die Web-App-URL eintragen.'); return; }
-    var m = document.createElement('span');
-    copyText(S.gasUrl, m, $('gasUrl'));
-    gasMsg('ok', 'Elternlink kopiert. Diesen Link per Mail oder Elternbrief verschicken: ' + esc(S.gasUrl));
+    var m = document.createElement('span'), id = (/\/s\/([^/]+)\/exec/.exec(S.gasUrl) || [])[1] || '';
+    var link = location.origin + location.pathname.replace(/[^/]*$/, '') + 'eltern.html' + (id && id !== ELTERN_DEFAULT_ID ? '?id=' + encodeURIComponent(id) : '');
+    copyText(link, m, $('gasUrl'));
+    gasMsg('ok', 'Elternlink kopiert. Diesen Link per Mail oder Elternbrief verschicken: ' + esc(link));
   });
   $('gasPublish').addEventListener('click', function () {
     var btn = this, slots = openSlots();
@@ -861,7 +875,7 @@ var PAGE = [
     slots.forEach(function (s, i) { idx[s.key] = i; });
     S.table.rows.forEach(function (r, i) {
       r[3] = '';
-      if (!r[1]) return;
+      if (!r[1] || r[7] === 'NONE') return;
       var av = String(r[7] || '').split(',').map(function (k) { return idx[k]; })
         .filter(function (x, j, a) { return x !== undefined && a.indexOf(x) === j; });
       fams.push({ row: i, av: av, fav: idx[r[8]] !== undefined && av.indexOf(idx[r[8]]) >= 0 ? idx[r[8]] : -1, ts: parseTs(r[0]), order: i });
