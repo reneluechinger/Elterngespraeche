@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Elterngespräche</title>
+<style>
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f4f5f7; color: #1c2330; }
+  main { max-width: 560px; margin: 0 auto; padding: 16px; }
+  .card { background: #fff; border: 1px solid #d9dde5; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  h1 { font-size: 1.4rem; margin: 4px 0 12px; } h2 { font-size: 1.1rem; margin: 0 0 8px; }
+  label.f { display: block; font-size: .9rem; color: #5d6677; margin: 14px 0 4px; }
+  input[type=text], select, textarea { font: inherit; width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid #d9dde5; border-radius: 8px; background: #fff; }
+  button { font: inherit; padding: 12px; border: 0; border-radius: 8px; background: #1f5fbf; color: #fff; cursor: pointer; }
+  button.wide { margin-top: 16px; width: 100%; } button:disabled { opacity: .6; }
+  button.link { background: none; color: #1f5fbf; padding: 0; text-decoration: underline; font-size: .9rem; }
+  .optout { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid #d9dde5; border-radius: 8px; background: #fafbfc; cursor: pointer; font-weight: 600; }
+  .optout input { width: 22px; height: 22px; margin: 1px 0 0; flex: none; }
+  .day { border: 1px solid #d9dde5; border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
+  .dayhead { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-bottom: 4px; }
+  .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 4px; }
+  .slots label { display: flex; gap: 8px; align-items: center; padding: 6px 4px; cursor: pointer; }
+  .slots input { width: 20px; height: 20px; }
+  .msg { padding: 10px 12px; border-radius: 8px; margin: 12px 0; }
+  .ok { background: #e8f5ec; color: #1b6b34; } .warn { background: #fdecea; color: #b42318; }
+  .hint { color: #5d6677; font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+  <div class="card"><h1 id="title">Elterngespräche</h1><div id="box">Wird geladen …</div></div>
+  <div class="card" id="look" hidden>
+    <h2>Termin nachschauen</h2>
+    <label class="f" for="lk">Vorname und Anfangsbuchstabe des Nachnamens (wie bei der Anmeldung, z. B. Lena M.)</label>
+    <input type="text" id="lk" maxlength="60" placeholder="Lena M." autocomplete="off">
+    <button class="wide" id="lkb">Termin anzeigen</button>
+    <div id="lkr"></div>
+  </div>
+</main>
+<script>
+(function () {
+  'use strict';
+  // Web-App der Google-Tabelle (Bereitstellungs-ID). Für eine andere Tabelle: eltern.html?id=…
+  var DEFAULT_ID = 'AKfycbwx9Um_hHftYQ72sYQnZ5tw28ZxVyiDNdXUruWD-uqtx2CG7prI-SB23cwZMVMXLZ0k';
+  var id = new URLSearchParams(location.search).get('id') || DEFAULT_ID;
+  var URL_ = 'https://script.google.com/macros/s/' + encodeURIComponent(id) + '/exec';
+  var box = document.getElementById('box');
+
+  function el(t, a, txt) { var e = document.createElement(t); for (var k in a) e.setAttribute(k, a[k]); if (txt) e.textContent = txt; return e; }
+  function msg(cls, txt) { return el('div', { 'class': 'msg ' + cls }, txt); }
+  // Ohne Cookies, damit es auch klappt, wenn jemand bei mehreren Google-Konten angemeldet ist
+  function api(action, data) {
+    var body = { action: action }; for (var k in data) body[k] = data[k];
+    return fetch(URL_, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); });
+  }
+  function twoWords(v) { return String(v || '').replace(/[.,]/g, ' ').trim().split(/\s+/).filter(Boolean).length >= 2; }
+
+  document.getElementById('lkb').onclick = function () {
+    var r = document.getElementById('lkr'), b = this; b.disabled = true; r.textContent = '';
+    api('pub_lookup', { kind: document.getElementById('lk').value }).then(function (d) {
+      b.disabled = false;
+      if (!d.released) r.appendChild(msg('warn', 'Die Termine sind noch nicht festgelegt. Bitte später nochmals nachschauen.'));
+      else if (!d.found) r.appendChild(msg('warn', 'Zu dieser Angabe wurde kein Termin gefunden. Bitte Schreibweise prüfen (z. B. Lena M.) oder bei der Lehrperson melden.'));
+      else r.appendChild(msg('ok', 'Ihr Termin: ' + d.label));
+    }).catch(function () { b.disabled = false; r.appendChild(msg('warn', 'Bitte erneut versuchen.')); });
+  };
+
+  api('pub_info', {}).then(show).catch(function () {
+    box.textContent = ''; box.appendChild(msg('warn', 'Die Seite konnte nicht geladen werden. Bitte später erneut versuchen.'));
+  });
+
+  function show(d) {
+    document.getElementById('title').textContent = d.title; document.title = d.title;
+    box.textContent = '';
+    document.getElementById('look').hidden = false;
+    if (d.released) { box.appendChild(msg('ok', 'Die Termine sind festgelegt. Unten können Sie Ihren Termin nachschauen.')); return; }
+    if (!d.open || !d.slots.length) { box.appendChild(msg('warn', 'Die Anmeldung ist geschlossen. Sobald die Termine festgelegt sind, können Sie Ihren Termin unten nachschauen.')); return; }
+
+    var f = el('form', {});
+    var ol = el('label', { 'class': 'optout' }), oc = el('input', { type: 'checkbox', id: 'none' });
+    ol.appendChild(oc); ol.appendChild(document.createTextNode('Ich wünsche kein Standortgespräch mehr.'));
+    f.appendChild(ol);
+
+    var part = el('div', {});
+    part.appendChild(el('p', {}, 'Bitte kreuzen Sie alle Termine an, an denen Sie können. Je mehr Termine Sie angeben, desto besser lässt sich der Plan erstellen. Ihren Lieblingstermin berücksichtigen wir, wenn es möglich ist.'));
+    var groups = {}, order = [];
+    d.slots.forEach(function (s) { if (!groups[s.day]) { groups[s.day] = []; order.push(s.day); } groups[s.day].push(s); });
+    var fav = el('select', { id: 'fav' });
+    function favs() {
+      var cur = fav.value; fav.textContent = ''; fav.appendChild(el('option', { value: '' }, 'Kein Lieblingstermin'));
+      part.querySelectorAll('input[type=checkbox]:checked').forEach(function (c) { var o = el('option', { value: c.value }, c.dataset.label); if (c.value === cur) o.selected = true; fav.appendChild(o); });
+    }
+    order.forEach(function (day) {
+      var g = el('div', { 'class': 'day' }), h = el('div', { 'class': 'dayhead' }); h.appendChild(el('span', {}, day));
+      var all = el('button', { type: 'button', 'class': 'link' }, 'alle ankreuzen'); h.appendChild(all); g.appendChild(h);
+      var wrap = el('div', { 'class': 'slots' });
+      groups[day].forEach(function (s) {
+        var l = el('label', {}), c = el('input', { type: 'checkbox', value: s.key }); c.dataset.label = s.label; c.onchange = favs;
+        l.appendChild(c); l.appendChild(document.createTextNode(s.time || s.label)); wrap.appendChild(l);
+      });
+      all.onclick = function () {
+        var cs = wrap.querySelectorAll('input'), on = [].some.call(cs, function (c) { return !c.checked; });
+        cs.forEach(function (c) { c.checked = on; }); all.textContent = on ? 'alle abwählen' : 'alle ankreuzen'; favs();
+      };
+      g.appendChild(wrap); part.appendChild(g);
+    });
+    part.appendChild(el('label', { 'class': 'f', 'for': 'fav' }, 'Lieblingstermin (optional)')); favs(); part.appendChild(fav);
+    f.appendChild(part);
+
+    f.appendChild(el('label', { 'class': 'f', 'for': 'kind' }, 'Vorname und Anfangsbuchstabe des Nachnamens Ihres Kindes'));
+    f.appendChild(el('input', { type: 'text', id: 'kind', required: '', maxlength: '60', autocomplete: 'off', placeholder: 'z. B. Lena M.' }));
+    f.appendChild(el('p', { 'class': 'hint' }, 'Aus Datenschutzgründen speichern wir nur den Vornamen und den Anfangsbuchstaben des Nachnamens. Ihren eigenen Namen brauchen wir nicht.'));
+    f.appendChild(el('label', { 'class': 'f', 'for': 'bem' }, 'Bemerkung (optional, z. B. Übersetzung gewünscht, bitte ohne Namen)'));
+    f.appendChild(el('textarea', { id: 'bem', rows: '2', maxlength: '300' }));
+    var b = el('button', { type: 'submit', 'class': 'wide' }, 'Angaben absenden'); f.appendChild(b);
+    oc.onchange = function () { part.hidden = oc.checked; };
+
+    function err(t) { var old = f.querySelector('.msg'); if (old) old.remove(); f.insertBefore(msg('warn', t), b); }
+    f.onsubmit = function (ev) {
+      ev.preventDefault();
+      var none = oc.checked;
+      var keys = none ? [] : [].map.call(part.querySelectorAll('input[type=checkbox]:checked'), function (c) { return c.value; });
+      if (!none && !keys.length) { err('Bitte mindestens einen möglichen Termin ankreuzen oder zuoberst «Ich wünsche kein Standortgespräch mehr.» wählen.'); return; }
+      if (!twoWords(document.getElementById('kind').value)) { err('Bitte Vorname und Anfangsbuchstaben des Nachnamens eingeben, z. B. Lena M.'); return; }
+      b.disabled = true; b.textContent = 'Wird gespeichert …';
+      api('pub_submit', { form: { none: none, slots: keys, fav: none ? '' : fav.value, kind: document.getElementById('kind').value, bem: document.getElementById('bem').value } })
+        .then(function (r) {
+          if (r.ok) {
+            box.textContent = '';
+            if (r.none) { box.appendChild(msg('ok', 'Vielen Dank! Wir haben vermerkt, dass Sie für ' + r.kind + ' kein Standortgespräch wünschen.')); document.getElementById('look').hidden = true; }
+            else box.appendChild(msg('ok', 'Vielen Dank! Wir haben für ' + r.kind + ' ' + r.count + ' mögliche Termine erhalten' + (r.fav ? ' (Lieblingstermin: ' + r.fav + ')' : '') + '. Sobald der Plan steht, können Sie Ihren Termin unten mit «' + r.kind + '» nachschauen.'));
+            window.scrollTo(0, 0); return;
+          }
+          b.disabled = false; b.textContent = 'Angaben absenden'; err(r.msg);
+        })
+        .catch(function () { b.disabled = false; b.textContent = 'Angaben absenden'; err('Speichern hat nicht geklappt. Bitte erneut versuchen.'); });
+    };
+    box.appendChild(f);
+  }
+})();
+</script>
+</body>
+</html>
