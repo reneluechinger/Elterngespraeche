@@ -83,7 +83,7 @@
     <div class="toolbar"><button id="addDay">+ Tag hinzufügen</button></div>
     <details id="rosterBox" style="margin-top:10px">
       <summary><strong>Klassenliste (optional)</strong></summary>
-      <p class="hint">Ein Kind pro Zeile, Vor- und Nachname. Das Tool zeigt dann, wer sich noch nicht gemeldet hat, und vereinheitlicht die Schreibweise. Die Liste bleibt in diesem Browser und geht nicht an Google.</p>
+      <p class="hint">Ein Kind pro Zeile, Vor- und Nachname. Eltern melden sich nur mit Vorname und Initiale an (z. B. Lena M.). Das Tool ordnet das der Liste zu und zeigt, wer sich noch nicht gemeldet hat. Die Liste bleibt in diesem Browser und geht nicht an Google.</p>
       <textarea id="roster" rows="6" style="font-family:inherit" placeholder="Lena Meier&#10;Noah Keller&#10;…"></textarea>
     </details>
     <div id="slotInfo"></div>
@@ -92,7 +92,7 @@
   <!-- 2. Online-Anmeldung -->
   <section class="card noprint" id="online">
     <h2><span class="step">2</span>Online-Anmeldung über Google-Tabelle</h2>
-    <p class="hint">Eltern kreuzen über einen Link alle Termine an, an denen sie können, und wählen auf Wunsch einen Lieblingstermin. Das Tool verteilt danach so, dass alle einen Termin haben, jeder Tag ein dichter Block ohne Lücken ist und möglichst viele Lieblingstermine passen. Nach der Freigabe sehen die Eltern ihren Termin über denselben Link.</p>
+    <p class="hint">Eltern geben nur Vorname und Initiale ihres Kindes an (z. B. Lena M.), kreuzen über einen Link alle Termine an, an denen sie können, und wählen auf Wunsch einen Lieblingstermin. Das Tool verteilt danach so, dass alle einen Termin haben, jeder Tag ein dichter Block ohne Lücken ist und möglichst viele Lieblingstermine passen. Nach der Freigabe sehen die Eltern ihren Termin über denselben Link.</p>
     <details id="gasSetup">
       <summary><strong>Einrichtung und Test</strong> (einmalig, ca. 10 Minuten)</summary>
       <ol class="hint" style="color:var(--ink)">
@@ -149,8 +149,9 @@
   </section>
 
   <footer class="noprint hint" style="text-align:center;margin-bottom:24px">
+    <p>Auf einem anderen Gerät oder Browser weiterarbeiten: <button id="transfer">Übertragungslink kopieren</button> <span id="transferMsg"></span><br>Der Link enthält den Schlüssel zur Tabelle. Nur selbst öffnen, nicht weitergeben.</p>
     <button id="resetAll" class="danger">Alles zurücksetzen</button>
-    <div style="margin-top:8px">Version 1.6</div>
+    <div style="margin-top:8px">Version 1.7</div>
   </footer>
 </main>
 
@@ -159,7 +160,7 @@
 // Der Schlüssel unten verbindet die Tabelle mit deinem Planungstool. Nicht weitergeben.
 var KEY = '__KEY__';
 
-var WISH_HEAD = ['Zeitstempel', 'Name des Kindes', 'Name der Eltern', 'Mögliche Termine', 'Lieblingstermin', 'Bemerkung', 'Termin-Keys', 'Lieblings-Key'];
+var WISH_HEAD = ['Zeitstempel', 'Name des Kindes (Vorname + Initiale)', 'Name der Eltern (nicht erfasst)', 'Mögliche Termine', 'Lieblingstermin', 'Bemerkung', 'Termin-Keys', 'Lieblings-Key'];
 var SLOT_HEAD = ['Termin-Key', 'Termin', 'Tag', 'Zeit'];
 var ASSIGN_HEAD = ['Name des Kindes', 'Termin', 'Termin-Key'];
 
@@ -197,6 +198,15 @@ function clean_(s, max) {
   return /^[=+\-@]/.test(s) ? "'" + s : s;
 }
 
+// Nur Vorname und Initiale des Nachnamens speichern (Datenschutz)
+function short_(s) {
+  var t = String(s == null ? '' : s).replace(/^'/, '').replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(String);
+  if (t.length < 2) return '';
+  var last = t.pop();
+  t[0] = t[0].charAt(0).toUpperCase() + t[0].slice(1);
+  return clean_(t.join(' ') + ' ' + last.charAt(0).toUpperCase() + '.', 60);
+}
+
 function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -221,8 +231,8 @@ function getPublic() {
 
 function submit(form) {
   form = form || {};
-  var kind = clean_(form.kind), eltern = clean_(form.eltern), bem = clean_(form.bem, 300);
-  if (!kind || !eltern) return { ok: false, msg: 'Bitte beide Namen ausfüllen.' };
+  var kind = short_(form.kind), bem = clean_(form.bem, 300);
+  if (!kind) return { ok: false, msg: 'Bitte Vorname und Anfangsbuchstaben des Nachnamens eingeben, z. B. Lena M.' };
   var lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
@@ -235,9 +245,9 @@ function submit(form) {
     var fav = byKey[String(form.fav)] && keys.indexOf(String(form.fav)) >= 0 ? String(form.fav) : '';
     var k = norm_(kind);
     if (wishes_().some(function (r) { return norm_(r[1]) === k; })) return { ok: false, msg: 'Für ' + kind + ' gibt es schon eine Anmeldung. Für Änderungen bitte direkt bei der Lehrperson melden.' };
-    sheet_('Anmeldungen', WISH_HEAD).appendRow([new Date(), kind, eltern,
+    sheet_('Anmeldungen', WISH_HEAD).appendRow([new Date(), kind, '',
       keys.map(function (x) { return byKey[x].label; }).join('\n'), fav ? byKey[fav].label : '', bem, keys.join(','), fav]);
-    return { ok: true, count: keys.length, fav: fav ? byKey[fav].label : '' };
+    return { ok: true, count: keys.length, fav: fav ? byKey[fav].label : '', kind: kind };
   } finally {
     lock.releaseLock();
   }
@@ -246,7 +256,7 @@ function submit(form) {
 // Termin nachschauen (erst nach Freigabe)
 function lookup(kind) {
   if (props_().getProperty('released') !== 'yes') return { released: false };
-  var k = norm_(kind);
+  var k = norm_(short_(kind));
   if (!k) return { released: true, found: false };
   var hit = rows_(sheet_('Zuteilung', ASSIGN_HEAD)).filter(function (r) { return norm_(r[0]) === k; })[0];
   return { released: true, found: !!hit, label: hit ? String(hit[1]) : '' };
@@ -323,7 +333,7 @@ var PAGE = [
   '</style></head><body><main>',
   '<div class="card"><h1 id="title">Elterngespräche</h1><div id="box">Wird geladen …</div></div>',
   '<div class="card" id="look" hidden><h2>Termin nachschauen</h2>',
-  '<label class="f" for="lk">Name des Kindes (wie bei der Anmeldung)</label><input type="text" id="lk" maxlength="100">',
+  '<label class="f" for="lk">Vorname und Anfangsbuchstabe des Nachnamens (wie bei der Anmeldung, z. B. Lena M.)</label><input type="text" id="lk" maxlength="60" placeholder="Lena M." autocomplete="off">',
   '<button class="wide" id="lkb">Termin anzeigen</button><div id="lkr"></div></div>',
   '</main>',
   '<script>',
@@ -335,7 +345,7 @@ var PAGE = [
   'document.getElementById("lkb").onclick=function(){var r=document.getElementById("lkr"),b=this;b.disabled=true;r.textContent="";',
   ' google.script.run.withSuccessHandler(function(d){b.disabled=false;',
   '  if(!d.released)r.appendChild(msg("warn","Die Termine sind noch nicht festgelegt. Bitte später nochmals nachschauen."));',
-  '  else if(!d.found)r.appendChild(msg("warn","Zu diesem Namen wurde kein Termin gefunden. Bitte Schreibweise prüfen oder bei der Lehrperson melden."));',
+  '  else if(!d.found)r.appendChild(msg("warn","Zu dieser Angabe wurde kein Termin gefunden. Bitte Schreibweise prüfen (z. B. Lena M.) oder bei der Lehrperson melden."));',
   '  else r.appendChild(msg("ok","Ihr Termin: "+d.label));',
   ' }).withFailureHandler(function(){b.disabled=false;r.appendChild(msg("warn","Bitte erneut versuchen."));}).lookup(document.getElementById("lk").value);};',
   'function show(d){',
@@ -356,20 +366,21 @@ var PAGE = [
   '  all.onclick=function(){var cs=wrap.querySelectorAll("input"),on=[].some.call(cs,function(c){return !c.checked;});cs.forEach(function(c){c.checked=on;});all.textContent=on?"alle abwählen":"alle ankreuzen";favs();};',
   '  g.appendChild(wrap);f.appendChild(g);});',
   ' f.appendChild(el("label",{"class":"f","for":"fav"},"Lieblingstermin (optional)"));favs();f.appendChild(fav);',
-  ' f.appendChild(el("label",{"class":"f","for":"kind"},"Name des Kindes"));f.appendChild(el("input",{type:"text",id:"kind",required:"",maxlength:"100",autocomplete:"off"}));',
-  ' f.appendChild(el("label",{"class":"f","for":"eltern"},"Name der Eltern"));f.appendChild(el("input",{type:"text",id:"eltern",required:"",maxlength:"100",autocomplete:"name"}));',
-  ' f.appendChild(el("label",{"class":"f","for":"bem"},"Bemerkung (optional, z. B. Übersetzung gewünscht)"));f.appendChild(el("textarea",{id:"bem",rows:"2",maxlength:"300"}));',
+  ' f.appendChild(el("label",{"class":"f","for":"kind"},"Vorname und Anfangsbuchstabe des Nachnamens Ihres Kindes"));f.appendChild(el("input",{type:"text",id:"kind",required:"",maxlength:"60",autocomplete:"off",placeholder:"z. B. Lena M."}));',
+  ' f.appendChild(el("p",{"class":"hint"},"Aus Datenschutzgründen speichern wir nur den Vornamen und den Anfangsbuchstaben des Nachnamens. Ihren eigenen Namen brauchen wir nicht."));',
+  ' f.appendChild(el("label",{"class":"f","for":"bem"},"Bemerkung (optional, z. B. Übersetzung gewünscht, bitte ohne Namen)"));f.appendChild(el("textarea",{id:"bem",rows:"2",maxlength:"300"}));',
   ' var b=el("button",{type:"submit","class":"wide"},"Angaben absenden");f.appendChild(b);',
   ' function err(t){var old=f.querySelector(".msg");if(old)old.remove();f.insertBefore(msg("warn",t),b);}',
   ' f.onsubmit=function(ev){ev.preventDefault();',
   '  var keys=[].map.call(f.querySelectorAll("input[type=checkbox]:checked"),function(c){return c.value;});',
   '  if(!keys.length){err("Bitte mindestens einen möglichen Termin ankreuzen.");return;}',
+  '  if(document.getElementById("kind").value.replace(/[.,]/g," ").trim().split(/\\s+/).length<2){err("Bitte Vorname und Anfangsbuchstaben des Nachnamens eingeben, z. B. Lena M.");return;}',
   '  b.disabled=true;b.textContent="Wird gespeichert …";',
   '  google.script.run.withSuccessHandler(function(r){',
-  '   if(r.ok){box.textContent="";box.appendChild(msg("ok","Vielen Dank! Wir haben "+r.count+" mögliche Termine erhalten"+(r.fav?" (Lieblingstermin: "+r.fav+")":"")+". Sobald der Plan steht, können Sie Ihren Termin unten nachschauen."));return;}',
+  '   if(r.ok){box.textContent="";box.appendChild(msg("ok","Vielen Dank! Wir haben für "+r.kind+" "+r.count+" mögliche Termine erhalten"+(r.fav?" (Lieblingstermin: "+r.fav+")":"")+". Sobald der Plan steht, können Sie Ihren Termin unten mit «"+r.kind+"» nachschauen."));return;}',
   '   b.disabled=false;b.textContent="Angaben absenden";err(r.msg);',
   '  }).withFailureHandler(function(){b.disabled=false;b.textContent="Angaben absenden";err("Speichern hat nicht geklappt. Bitte erneut versuchen.");})',
-  '  .submit({slots:keys,fav:fav.value,kind:document.getElementById("kind").value,eltern:document.getElementById("eltern").value,bem:document.getElementById("bem").value});};',
+  '  .submit({slots:keys,fav:fav.value,kind:document.getElementById("kind").value,bem:document.getElementById("bem").value});};',
   ' box.appendChild(f);',
   '}',
   '<\/script></body></html>'
@@ -397,6 +408,18 @@ var PAGE = [
     };
   }
   var S = load();
+  (function importSetup() {
+    var m = /[#&]setup=([^&]+)/.exec(location.hash);
+    if (!m) return;
+    try {
+      var d = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
+      if (confirm('Einrichtung (Termine und Verbindung zur Google-Tabelle) in diesen Browser übernehmen?')) {
+        ['gasKey', 'gasUrl', 'klasse', 'slotLen', 'buffer', 'maxPerDay', 'days', 'blocked', 'gasOpen', 'gasReleased'].forEach(function (k) { if (d[k] !== undefined) S[k] = d[k]; });
+        save();
+      }
+    } catch (e) {}
+    history.replaceState(null, '', location.pathname + location.search);
+  })();
 
   function load() {
     try {
@@ -456,6 +479,9 @@ var PAGE = [
   function rosterMatch(name) {
     var n = normName(name), best = null, bd = Infinity;
     if (!n) return null;
+    var hits = (S.roster || []).filter(function (r) { return normName(shortName(r)) === n; });
+    if (hits.length === 1) return hits[0];
+    if (hits.length > 1) return null;
     (S.roster || []).forEach(function (r) { var x = normName(r), dd = x === n ? 0 : lev(x, n); if (dd < bd) { bd = dd; best = r; } });
     return bd <= (n.length > 8 ? 2 : 1) ? best : null;
   }
@@ -749,6 +775,13 @@ var PAGE = [
   $('gasUrl').value = S.gasUrl || '';
   if (!S.gasUrl) $('gasSetup').open = true;
   $('gasUrl').addEventListener('input', function () { S.gasUrl = this.value.trim(); save(); });
+  $('transfer').addEventListener('click', function () {
+    var d = {}; ['gasKey', 'gasUrl', 'klasse', 'slotLen', 'buffer', 'maxPerDay', 'days', 'blocked', 'gasOpen', 'gasReleased'].forEach(function (k) { d[k] = S[k]; });
+    d.gasKey = gasKey();
+    var link = location.href.split('#')[0] + '#setup=' + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(d)))));
+    var ta = document.createElement('textarea'); ta.value = link; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta);
+    copyText(link, $('transferMsg'), ta); setTimeout(function () { document.body.removeChild(ta); }, 1000);
+  });
   $('copyGas').addEventListener('click', function () { copyText($('gasText').value, $('gasCopyMsg'), $('gasText')); });
   $('gasLink').addEventListener('click', function () {
     if (!S.gasUrl) { gasMsg('warn', 'Bitte zuerst die Web-App-URL eintragen.'); return; }
@@ -979,7 +1012,7 @@ var PAGE = [
     gas({ action: 'release', assign: list }).then(function (d) {
       S.gasReleased = true; S.gasOpen = false; save();
       $('gasToggle').textContent = 'Anmeldung wieder öffnen';
-      gasMsg('ok', d.count + ' Termine freigegeben. Die Eltern sehen ihren Termin jetzt über den Elternlink, wenn sie den Namen des Kindes eingeben.');
+      gasMsg('ok', d.count + ' Termine freigegeben. Die Eltern sehen ihren Termin jetzt über den Elternlink, wenn sie Vorname und Initiale des Kindes eingeben.');
     }).catch(function (e) { gasMsg('warn', esc(e.message)); }).then(function () { busy(btn, false); });
   });
   $('gasUnrelease').addEventListener('click', function () {
